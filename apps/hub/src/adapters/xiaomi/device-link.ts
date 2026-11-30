@@ -1,5 +1,5 @@
 import type { Logger } from '@smarteverything/logging';
-import type { LegacyChildEvent, Uplink } from '@smarteverything/xiaomi';
+import type { LegacyChildEvent, PropertyReading, Transport, Uplink } from '@smarteverything/xiaomi';
 import type { XiaomiTiming } from './dependencies';
 import { lanIo, type DeviceIo } from './device-io';
 import type { TransportState } from './inventory';
@@ -49,6 +49,7 @@ export interface LinkSetup {
   readonly opened: Opened;
   readonly readable: boolean;
   readonly online: boolean;
+  readonly proven: boolean;
 }
 
 interface Lan {
@@ -74,7 +75,7 @@ export class DeviceLink {
   readonly reach: Reachability;
 
   constructor(
-    { did, opened, readable, online }: LinkSetup,
+    { did, opened, readable, online, proven }: LinkSetup,
     private readonly context: LinkContext,
     private readonly hooks: LinkHooks,
   ) {
@@ -86,6 +87,7 @@ export class DeviceLink {
     this.reach = new Reachability({
       did,
       online,
+      proven,
       lookup: async (id): Promise<CloudLookup> => {
         const found = await context.lookup(id);
         this.adoptListedHost(found.host);
@@ -94,7 +96,7 @@ export class DeviceLink {
       publish: (id, now): void => {
         context.online(id, now);
         if (now) {
-          this.lanMayBeBack();
+          background(this.cameOnline(), 'link.came_online_failed');
         }
       },
       log: context.log,
@@ -134,6 +136,21 @@ export class DeviceLink {
     }
   }
 
+  answered(transport: Transport, readings: readonly PropertyReading[]): void {
+    if (transport === 'lan' || readings.some((reading) => reading.ok)) {
+      this.reach.heard();
+      return;
+    }
+    background(this.reach.unanswered(), 'reach.unanswered_failed');
+  }
+
+  private async cameOnline(): Promise<void> {
+    if (this.lan === null && this.retryHost === null) {
+      await this.reach.confirm();
+    }
+    this.lanMayBeBack();
+  }
+
   async stop(): Promise<void> {
     this.running = false;
     this.reach.close();
@@ -170,7 +187,7 @@ export class DeviceLink {
     this.retryHost = lan?.host ?? this.retryHost;
     this.switchTo(this.context.openCloud(this.did), reason);
     this.watchLan();
-    background(this.reach.confirm(), 'reach.confirm_failed');
+    background(this.reach.lostContact(), 'reach.lost_contact_failed');
     if (lan !== null) {
       await lan.push.close();
       await lan.client.close();
@@ -297,7 +314,7 @@ export class DeviceLink {
       this.context.openCloud(this.did),
       `${reason}; the hub uses the Xiaomi cloud until the device answers at ${lan.host} again`,
     );
-    const host = (await this.reach.confirm())?.host ?? null;
+    const host = (await this.reach.lostContact())?.host ?? null;
     if (host !== null && host !== lan.host && this.lan === lan) {
       await this.moveLan(lan, host);
     }

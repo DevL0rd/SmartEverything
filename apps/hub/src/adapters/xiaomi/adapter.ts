@@ -105,10 +105,18 @@ export class XiaomiAdapter implements ProviderAdapter {
     const { cloud, specs, log, motor } = this.options;
     const entries = await fetchInventory({ cloud, specs, log, cameraMotor: motor !== null });
     this.runningGeneration = generation;
+    const proven = new Set(
+      [...this.runners.values()].filter((runner) => runner.proven).map((runner) => runner.did),
+    );
     await this.stopRunning();
     for (const entry of entries) {
       const opened = await this.open(entry);
-      const runner = new DeviceRunner(entry, opened, this.runnerContext(generation));
+      const runner = new DeviceRunner(
+        entry,
+        opened,
+        this.runnerContext(generation),
+        proven.has(entry.cloud.did),
+      );
       await runner.loadPtzPositions();
       this.runners.set(entry.cloud.did, runner);
       const passive = this.passive.get(entry.cloud.did);

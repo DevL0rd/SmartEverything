@@ -9,6 +9,7 @@ export interface CloudLookup {
 export interface ReachabilityOptions {
   readonly did: string;
   readonly online: boolean;
+  readonly proven: boolean;
   readonly lookup: (did: string) => Promise<CloudLookup>;
   readonly publish: (did: string, online: boolean) => void;
   readonly log: Logger;
@@ -16,19 +17,27 @@ export interface ReachabilityOptions {
 
 export class Reachability {
   private current: boolean;
+  private heardLast: boolean;
   private checking: Promise<CloudLookup | null> | null = null;
-  private refuted: boolean | null = null;
+  private listKeepsOnline = false;
   private closed = false;
 
   constructor(private readonly options: ReachabilityOptions) {
-    this.current = options.online;
+    this.current = options.online || options.proven;
+    this.heardLast = options.proven;
   }
 
   get online(): boolean {
     return this.current;
   }
 
+  get proven(): boolean {
+    return this.heardLast;
+  }
+
   heard(): void {
+    this.heardLast = true;
+    this.listKeepsOnline = false;
     this.set(true);
   }
 
@@ -36,18 +45,24 @@ export class Reachability {
     this.closed = true;
   }
 
-  async disputed(claim: boolean): Promise<void> {
-    if (claim === this.current) {
-      this.refuted = null;
-      return;
-    }
-    if (claim === this.refuted) {
+  async unanswered(): Promise<void> {
+    this.heardLast = false;
+    if (!this.current || this.listKeepsOnline) {
       return;
     }
     const found = await this.confirm();
-    if (found !== null && claim !== this.current) {
-      this.refuted = claim;
+    if (found?.online === true && this.listDecides()) {
+      this.listKeepsOnline = true;
     }
+  }
+
+  private listDecides(): boolean {
+    return this.current && !this.heardLast;
+  }
+
+  lostContact(): Promise<CloudLookup | null> {
+    this.heardLast = false;
+    return this.confirm();
   }
 
   confirm(): Promise<CloudLookup | null> {
@@ -61,7 +76,9 @@ export class Reachability {
     const { did, lookup, log } = this.options;
     try {
       const found = await lookup(did);
-      this.set(found.online);
+      if (!this.heardLast) {
+        this.set(found.online);
+      }
       return found;
     } catch (error) {
       log.warn('xiaomi_device.lookup_failed', { did, reason: failureLine(error) });
@@ -74,7 +91,7 @@ export class Reachability {
       return;
     }
     this.current = online;
-    this.refuted = null;
+    this.listKeepsOnline = false;
     this.options.log.info('xiaomi_device.online_changed', { did: this.options.did, online });
     this.options.publish(this.options.did, online);
   }

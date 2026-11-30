@@ -104,6 +104,7 @@ function open(extra: Partial<LinkHooks> = {}): Session {
       opened: { host: HOST, client, io, reason: 'test', retryHost: null },
       readable: true,
       online: true,
+      proven: false,
     },
     {
       log: new Logger('tool.xiaomi-test'),

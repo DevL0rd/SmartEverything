@@ -69,6 +69,7 @@ export class DeviceRunner {
     readonly entry: InventoryEntry,
     opened: Opened,
     private readonly context: RunnerContext,
+    proven: boolean,
   ) {
     this.repeat = new RepeatLog(context.log);
     this.events = new DeviceEvents(entry, context);
@@ -93,6 +94,7 @@ export class DeviceRunner {
       opened,
       readable: this.readable.length > 0,
       online: entry.cloud.online,
+      proven,
     };
     this.link = new DeviceLink(setup, context, {
       refresh: (trigger): Promise<void> => this.refresh(trigger),
@@ -107,6 +109,10 @@ export class DeviceRunner {
 
   get did(): string {
     return this.entry.cloud.did;
+  }
+
+  get proven(): boolean {
+    return this.link.reach.proven;
   }
 
   private get io(): DeviceIo {
@@ -166,17 +172,8 @@ export class DeviceRunner {
   private async publishAll(trigger: RefreshTrigger): Promise<void> {
     const bindings =
       trigger === 'subscription' ? this.hooks.subscriptionBindings(this.readable) : this.readable;
-    const { all, changed } = await this.read(bindings);
+    const { changed } = await this.read(bindings);
     this.publish(changed);
-    this.answered(all.length > 0);
-  }
-
-  private answered(usable: boolean): void {
-    if (this.io.transport === 'lan') {
-      this.link.reach.heard();
-      return;
-    }
-    background(this.link.reach.disputed(usable), 'reach.disputed_failed');
   }
 
   private publish(updates: readonly StateUpdate[]): void {
@@ -269,7 +266,9 @@ export class DeviceRunner {
       return { all: [], changed: [] };
     }
     const generations = new Map(bindings.map(({ key }) => [key, this.advance(key)]));
-    const readings = await this.io.read(bindings.map(({ siid, piid }) => ({ siid, piid })));
+    const io = this.io;
+    const readings = await io.read(bindings.map(({ siid, piid }) => ({ siid, piid })));
+    this.link.answered(io.transport, readings);
     return this.accepted(readings, generations);
   }
 
@@ -395,7 +394,7 @@ export class DeviceRunner {
       cause: error,
     });
     if (this.io.transport === 'cloud' && error instanceof XiaomiCloudError) {
-      background(this.link.reach.disputed(false), 'reach.disputed_failed');
+      background(this.link.reach.unanswered(), 'reach.unanswered_failed');
     }
     if (!this.countsAgainstLan(error, trigger)) {
       return;
