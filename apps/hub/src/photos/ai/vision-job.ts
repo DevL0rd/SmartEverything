@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { messageOf } from '@smarteverything/logging';
 import { fsCode } from '../../fs-code';
 import type { VisionAnalysis, VisionOutcome, VisionRequest } from '../../openrouter/vision';
@@ -21,7 +21,7 @@ function resultOf(analysis: VisionAnalysis | null): VisionResult {
 
 interface Payload {
   readonly mime: string;
-  readonly data: Buffer;
+  readonly path: string;
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -52,7 +52,7 @@ export class VisionHandler implements JobHandler {
       itemId: item.id,
       model,
       mime: payload.mime,
-      data: payload.data,
+      path: payload.path,
       signal,
     });
     const analysis = outcome.state === 'done' ? outcome.analysis : null;
@@ -85,12 +85,10 @@ export class VisionHandler implements JobHandler {
   private async payload(source: AiJobSource): Promise<Payload> {
     const { item } = source;
     if (item.kind === 'video' && source.playableReady)
-      return { mime: 'video/mp4', data: await readFile(await this.playable(item)) };
+      return { mime: 'video/mp4', path: await this.playable(item) };
     return {
       mime: DERIVED_MIME,
-      data: await readFile(
-        derivedPath(this.env.layout, { itemId: item.id, rev: item.rev, size: 'preview' }),
-      ),
+      path: derivedPath(this.env.layout, { itemId: item.id, rev: item.rev, size: 'preview' }),
     };
   }
 

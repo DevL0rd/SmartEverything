@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { OpenRouterClient } from './client';
 import { openRouterError } from './errors';
-import { REQUEST_BYTES_MAX, requestTimeoutMs, shrinkMedia } from './media-shrink';
+import { REQUEST_BYTES_MAX, requestTimeoutMs, shrinkHeldMedia } from './media-shrink';
 
 const RESPONSE_BYTES_MAX = 256 * 1024;
 const HINT_CHARACTERS_MAX = 2000;
@@ -84,7 +84,7 @@ async function requestAudio(
 ): Promise<{ readonly data: Buffer; readonly format: z.output<typeof AUDIO_FORMAT> }> {
   const format = AUDIO_FORMAT.parse(input.format);
   if (input.data.byteLength <= limit) return { data: input.data, format };
-  const speech = await shrinkMedia(tmp, input.data, `audio/${format}`, limit);
+  const speech = await shrinkHeldMedia(tmp, input.data, `audio/${format}`, limit);
   if (speech === undefined)
     throw openRouterError('bad_request', 'audio is too long to transcribe in one request');
   return { data: speech.data, format: 'ogg' };

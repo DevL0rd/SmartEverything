@@ -1,4 +1,3 @@
-import { mkdir, rm } from 'node:fs/promises';
 import { env, pid } from 'node:process';
 import { Logger, background, setBackgroundScope } from '@smarteverything/logging';
 import { verifyMarker, type HubLayout, type Location } from '../data-layout';
@@ -8,6 +7,7 @@ import { hubBootRun } from '../self-update/boot-receipt';
 import type { FileIoThreadsStart } from './file-io-threads';
 import { selectFfmpeg } from '../media/ffmpeg-path';
 import { stopOnUncaught } from './uncaught';
+import { clearTemporaryFolder } from './temporary-folder';
 import { startLoopBlockMonitor, type LoopBlockMonitor } from './loop-block-monitor';
 import { RESTART_EXIT_CODE, readServiceConfig, type HubServiceConfig } from './configuration';
 import { migrateHubServiceConfig } from './config-migration';
@@ -132,10 +132,10 @@ function stopOnSignals(host: ServiceHost, lifecycle: Lifecycle): void {
   }
 }
 
-async function prepareTemporaryFolder(layout: HubLayout): Promise<void> {
-  await rm(layout.tmp, { recursive: true, force: true });
-  await mkdir(layout.tmp, { recursive: true, mode: 0o700 });
+async function prepareTemporaryFolder(layout: HubLayout): Promise<readonly string[]> {
+  const leftovers = await clearTemporaryFolder(layout.tmp);
   env['TMPDIR'] = layout.tmp;
+  return leftovers;
 }
 
 async function checkDataFolder(host: ServiceHost): Promise<void> {
@@ -148,7 +148,7 @@ async function openServiceFiles(
   config: HubServiceConfig,
 ): Promise<{ readonly log: Logger; readonly logFile: LogFile; readonly pidFile: PidFile }> {
   const { run, logs } = host.layout.system;
-  await prepareTemporaryFolder(host.layout);
+  const leftovers = await prepareTemporaryFolder(host.layout);
   const logFile = await openLogFile(logs.service, (cause) => {
     new Logger('hub.service').exception('service.log_rotation_failed', cause, {
       file: logs.service,
@@ -160,6 +160,12 @@ async function openServiceFiles(
     context: { platform: 'server', release: HUB_VERSION },
   });
   const log = serviceLogger();
+  if (leftovers.length > 0)
+    log.warn('service.temporary_leftovers_removed', {
+      folder: host.layout.tmp,
+      count: leftovers.length,
+      entries: leftovers,
+    });
   if (host.pointer.state === 'pending-v1') log.info('service.layout_migration_pending');
   return { log, logFile, pidFile: await writePidFile(run.pid, pid) };
 }

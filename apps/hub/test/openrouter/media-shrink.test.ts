@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -8,6 +8,7 @@ import { ffmpegPath } from '../../src/media/ffmpeg-path';
 import { OpenRouterClient } from '../../src/openrouter/client';
 import { OpenRouterMediaNotes } from '../../src/openrouter/media-notes';
 import { OpenRouterTranscription } from '../../src/openrouter/transcription';
+import { shrinkMedia } from '../../src/openrouter/media-shrink';
 
 const run = promisify(execFile);
 const SAMPLE_RATE = 16_000;
@@ -124,13 +125,15 @@ describe('long media shrinks before one OpenRouter request', () => {
 
   it('describes a video over the request limit from its shrunk copy', async () => {
     const clip = await clipOf();
+    const path = join(base, 'clip.mp4');
+    await writeFile(path, clip);
     const { client, bodies } = sent();
 
     const answer = await new OpenRouterMediaNotes(client, tmp, clip.byteLength / 2).describe({
       model: 'm',
       prompt: 'p',
       mime: 'video/mp4',
-      data: clip,
+      path,
     });
 
     expect(answer.text).toBe('a clip');
@@ -140,7 +143,8 @@ describe('long media shrinks before one OpenRouter request', () => {
   });
 
   it('refuses media that is still over the limit once shrunk', async () => {
-    const clip = await clipOf();
+    const path = join(base, 'clip.mp4');
+    await writeFile(path, await clipOf());
     const { client, bodies } = sent();
 
     await expect(
@@ -148,9 +152,30 @@ describe('long media shrinks before one OpenRouter request', () => {
         model: 'm',
         prompt: 'p',
         mime: 'video/mp4',
-        data: clip,
+        path,
       }),
     ).rejects.toThrow('caption media is too large to describe in one request');
     expect(bodies()).toHaveLength(0);
+  });
+
+  it('shrinks a video straight from its file and leaves the file and scratch untouched', async () => {
+    const path = join(base, 'clip.mp4');
+    const clip = await clipOf();
+    await writeFile(path, clip);
+
+    const shrunk = await shrinkMedia(tmp, { path, mime: 'video/mp4' }, clip.byteLength);
+
+    expect(shrunk?.mime).toBe('video/mp4');
+    expect(shrunk?.data.byteLength).toBeLessThanOrEqual(clip.byteLength);
+    expect((await stat(path)).size).toBe(clip.byteLength);
+    expect(await readdir(tmp)).toEqual([]);
+  });
+
+  it('refuses a shrunk copy over the limit and leaves no scratch behind', async () => {
+    const path = join(base, 'clip.mp4');
+    await writeFile(path, await clipOf());
+
+    expect(await shrinkMedia(tmp, { path, mime: 'video/mp4' }, 1000)).toBeUndefined();
+    expect(await readdir(tmp)).toEqual([]);
   });
 });

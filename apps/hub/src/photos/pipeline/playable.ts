@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import type { DriveItem } from '@smarteverything/domain';
 import { background, messageOf, type Logger } from '@smarteverything/logging';
 import { fsCode } from '../../fs-code';
+import { lowerPriority } from '../../media/background-work';
 import { ffmpegPath, vaapiDevice } from '../../media/ffmpeg-path';
 import type { ByteSource } from '../../server/file-serve';
 import type { DriveMediaRow } from '../../store/repositories/drive-media';
@@ -228,6 +229,7 @@ function runFfmpeg(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath(), [...args], { signal, stdio: ['ignore', 'pipe', 'pipe'] });
+    lowerPriority(child);
     let errors = '';
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {

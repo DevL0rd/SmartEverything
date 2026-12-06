@@ -7,7 +7,12 @@ import type {
 import type { OpenRouterClient } from './client';
 import { openRouterError } from './errors';
 import { OR_USAGE } from './wire';
-import { REQUEST_BYTES_MAX, requestTimeoutMs, shrinkMedia } from './media-shrink';
+import {
+  REQUEST_BYTES_MAX,
+  requestMedia,
+  requestTimeoutMs,
+  type RequestMedia,
+} from './media-shrink';
 
 type ContentPart =
   | { readonly type: 'image_url'; readonly image_url: { readonly url: string } }
@@ -22,23 +27,22 @@ const ANSWER = z.object({
   usage: OR_USAGE.extend({ cost: z.number().nonnegative().nullish() }).nullish(),
 });
 
-function mediaPart(media: { readonly mime: string; readonly data: Buffer }): ContentPart {
+function mediaPart(media: RequestMedia): ContentPart {
   const url = `data:${media.mime};base64,${media.data.toString('base64')}`;
   if (media.mime.startsWith('image/')) return { type: 'image_url', image_url: { url } };
   if (media.mime.startsWith('video/')) return { type: 'video_url', video_url: { url } };
   throw openRouterError('bad_request', `unsupported caption media type ${media.mime}`);
 }
 
-async function requestMedia(
+async function captionMedia(
   tmp: string,
   input: MediaNoteInput,
   limit: number,
-): Promise<{ readonly mime: string; readonly data: Buffer }> {
-  if (input.data.byteLength <= limit) return input;
-  const smaller = await shrinkMedia(tmp, input.data, input.mime, limit);
-  if (smaller === undefined)
+): Promise<RequestMedia> {
+  const media = await requestMedia(tmp, input, limit);
+  if (media === undefined)
     throw openRouterError('bad_request', 'caption media is too large to describe in one request');
-  return smaller;
+  return media;
 }
 
 export class OpenRouterMediaNotes implements MediaNoteProvider {
@@ -49,7 +53,7 @@ export class OpenRouterMediaNotes implements MediaNoteProvider {
   ) {}
 
   async describe(input: MediaNoteInput): Promise<MediaNoteAnswer> {
-    const media = await requestMedia(this.tmp, input, this.requestBytesMax);
+    const media = await captionMedia(this.tmp, input, this.requestBytesMax);
     const body = {
       model: input.model,
       messages: [

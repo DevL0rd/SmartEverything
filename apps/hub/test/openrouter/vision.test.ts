@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { UsageEntry } from '@smarteverything/domain';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { OpenRouterClient } from '../../src/openrouter/client';
 import { OpenRouterError } from '../../src/openrouter/errors';
@@ -16,6 +17,11 @@ import {
   type VisionRequest,
 } from '../../src/openrouter/vision';
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return { ...actual, readFile: vi.fn(actual.readFile) };
+});
+
 const IMAGE_PART = z.looseObject({ image_url: z.looseObject({ url: z.string() }) });
 
 const GOOD = {
@@ -27,11 +33,15 @@ const GOOD = {
 };
 
 let scratch = '';
+let photo = '';
 let sent: { url: string; body: SentBody }[] = [];
 let metered: UsageEntry[] = [];
 
 beforeEach(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'vision-client-'));
+  photo = join(scratch, 'photo.jpg');
+  await writeFile(photo, 'jpeg-bytes');
+  vi.mocked(fs.readFile).mockClear();
   sent = [];
   metered = [];
 });
@@ -83,7 +93,7 @@ function request(extra: Partial<VisionRequest> = {}): VisionRequest {
     itemId: 'item-1',
     model: 'qwen/qwen3.6-35b-a3b',
     mime: 'image/jpeg',
-    data: Buffer.from('jpeg-bytes'),
+    path: photo,
     ...extra,
   };
 }
@@ -198,19 +208,20 @@ describe('the photo vision client', () => {
     ).rejects.toMatchObject({ code: 'bad_request' });
   });
 
-  it('shrinks media that is over the request limit before sending it', async () => {
+  it('shrinks media over the request limit from its file without reading the file itself', async () => {
     const { default: sharp } = await import('sharp');
-    const big = await sharp(randomBytes(300 * 300 * 3), {
-      raw: { width: 300, height: 300, channels: 3 },
-    })
+    const big = join(scratch, 'big.png');
+    await sharp(randomBytes(300 * 300 * 3), { raw: { width: 300, height: 300, channels: 3 } })
       .png()
-      .toBuffer();
+      .toFile(big);
+    const { size } = await fs.stat(big);
     await visionOf(
       clientOf(() => reply(GOOD)),
-      big.byteLength - 1,
-    ).analyse(request({ mime: 'image/png', data: big }));
+      size - 1,
+    ).analyse(request({ mime: 'image/png', path: big }));
     const part = IMAGE_PART.parse(firstContent()[1]);
     expect(part.image_url.url).toMatch(/^data:image\/jpeg;base64,/u);
+    expect(vi.mocked(fs.readFile).mock.calls.map(([path]) => path)).not.toContain(big);
   });
 });
 

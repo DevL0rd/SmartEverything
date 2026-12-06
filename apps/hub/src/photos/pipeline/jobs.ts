@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os';
 import { background, messageOf, type Logger } from '@smarteverything/logging';
 import sharp from 'sharp';
+import { backgroundThreads } from '../../media/background-work';
 import { vaapiDevice } from '../../media/ffmpeg-path';
 import type {
   DriveMediaJob,
@@ -47,9 +48,7 @@ export const QUICK_SYNC_SESSIONS = 3;
 
 export const CLOUD_REQUESTS = 16;
 
-export function backgroundThreads(): number {
-  return Math.max(1, Math.floor(availableParallelism() / 2));
-}
+export const CRASH_LOOP_ATTEMPTS = 2;
 
 export function defaultLimits(): ResourceLimits {
   const cores = availableParallelism();
@@ -137,7 +136,7 @@ export class MediaJobRunner {
   }
 
   async start(): Promise<void> {
-    await this.env.jobs.requeueRunning();
+    await this.recover();
     this.started = true;
     this.pump();
   }
@@ -302,8 +301,25 @@ export class MediaJobRunner {
     }
   }
 
+  private async recover(): Promise<void> {
+    const { requeued, abandoned } = await this.env.jobs.recoverInterrupted(CRASH_LOOP_ATTEMPTS);
+    for (const job of abandoned)
+      this.env.log.error('photos.job_crash_loop', undefined, {
+        jobId: job.id,
+        kind: job.kind,
+        itemId: job.item_id,
+        crashes: job.crashes,
+        attempts: job.attempts,
+        reason: job.error,
+      });
+    if (requeued > 0) this.env.log.warn('photos.jobs_interrupted', { requeued });
+  }
+
   private async failed(handler: JobHandler, job: DriveMediaJob, cause: unknown): Promise<void> {
-    if (this.abort.signal.aborted) return;
+    if (this.abort.signal.aborted) {
+      await this.env.jobs.release(job.id);
+      return;
+    }
     const reason = messageOf(cause);
     this.env.log.warn('photos.job_failed', {
       jobId: job.id,

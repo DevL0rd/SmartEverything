@@ -5,6 +5,7 @@ import {
   type DriveMediaJob,
   type DriveMediaJobKind,
   type DriveMediaJobRequest,
+  type InterruptedJobs,
 } from '../../store/repositories/drive-media-jobs';
 import type { StoreHost } from '../../store/host/host';
 
@@ -14,7 +15,8 @@ export interface JobClaim {
 }
 
 export interface JobStore {
-  readonly requeueRunning: () => Promise<number>;
+  readonly recoverInterrupted: (crashLoop: number) => Promise<InterruptedJobs>;
+  readonly release: (id: string) => Promise<void>;
   readonly enqueue: (request: DriveMediaJobRequest) => Promise<DriveMediaJob>;
   readonly claim: (claims: readonly JobClaim[]) => Promise<DriveMediaJob[][]>;
   readonly complete: (id: string) => Promise<void>;
@@ -24,9 +26,13 @@ export interface JobStore {
   readonly removeOlderRevisions: (itemId: string, rev: number) => Promise<number>;
 }
 
-export const PHOTO_JOBS_REQUEUE_UNIT = storeUnit((store, _input: null) =>
-  new DriveMediaJobsRepository(store.context).requeueRunning(),
+export const PHOTO_JOBS_RECOVER_UNIT = storeUnit((store, input: { readonly crashLoop: number }) =>
+  new DriveMediaJobsRepository(store.context).recoverInterrupted(input.crashLoop),
 );
+
+export const PHOTO_JOB_RELEASE_UNIT = storeUnit((store, input: { readonly id: string }) => {
+  new DriveMediaJobsRepository(store.context).release(input.id);
+});
 
 export const PHOTO_JOB_ENQUEUE_UNIT = storeUnit((store, input: DriveMediaJobRequest) =>
   new DriveMediaJobsRepository(store.context).enqueue(input),
@@ -88,7 +94,8 @@ export const PHOTO_JOBS_RECONCILE_UNIT = storeUnit(
 
 export function hostedJobs(host: StoreHost): JobStore {
   return {
-    requeueRunning: () => host.write('photoJobsRequeue', null),
+    recoverInterrupted: (crashLoop) => host.write('photoJobsRecover', { crashLoop }),
+    release: (id) => host.write('photoJobRelease', { id }),
     enqueue: (request) => host.write('photoJobEnqueue', request),
     claim: (claims) => host.write('photoJobsClaim', claims),
     complete: (id) => host.write('photoJobComplete', { id }),

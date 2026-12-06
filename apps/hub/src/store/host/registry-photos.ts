@@ -129,7 +129,8 @@ import {
   PHOTO_JOBS_CLAIM_UNIT,
   PHOTO_JOBS_OLDER_UNIT,
   PHOTO_JOBS_RECONCILE_UNIT,
-  PHOTO_JOBS_REQUEUE_UNIT,
+  PHOTO_JOBS_RECOVER_UNIT,
+  PHOTO_JOB_RELEASE_UNIT,
   PHOTO_JOBS_VISIBLE_UNIT,
 } from '../../photos/pipeline/job-units';
 import {
@@ -255,7 +256,8 @@ export const PHOTOS_WRITE_UNITS = {
   photoBackupRegister: PHOTO_BACKUP_REGISTER_UNIT,
   photoBackupCheck: PHOTO_BACKUP_CHECK_UNIT,
   photoDerivedRecord: PHOTO_DERIVED_RECORD_UNIT,
-  photoJobsRequeue: PHOTO_JOBS_REQUEUE_UNIT,
+  photoJobsRecover: PHOTO_JOBS_RECOVER_UNIT,
+  photoJobRelease: PHOTO_JOB_RELEASE_UNIT,
   photoJobEnqueue: PHOTO_JOB_ENQUEUE_UNIT,
   photoJobsClaim: PHOTO_JOBS_CLAIM_UNIT,
   photoJobComplete: PHOTO_JOB_COMPLETE_UNIT,

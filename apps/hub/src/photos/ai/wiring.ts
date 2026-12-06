@@ -4,7 +4,7 @@ import type { OpenRouterPlatform } from '../../openrouter/platform';
 import type { Store } from '../../store/store';
 import { BUNDLED_FACES_WORKER, FacePool } from '../../vision/faces/pool';
 import { visionAssetDirectory } from '../../vision/models';
-import { backgroundThreads } from '../pipeline/jobs';
+import { backgroundThreads } from '../../media/background-work';
 import type { PhotoPipeline } from '../pipeline/runtime';
 import { locateMedia } from '../pipeline/runtime';
 import { PhotoAi, openRouterClients } from './service';

@@ -28,7 +28,7 @@ export interface MediaNoteInput {
   readonly model: string;
   readonly prompt: string;
   readonly mime: string;
-  readonly data: Buffer;
+  readonly path: string;
 }
 
 export interface MediaNoteAnswer {
@@ -134,18 +134,19 @@ export class MediaNotes {
     if (file.bytes > INLINE_BYTES_MAX) {
       throw new MediaTooLargeError(file.name, file.bytes);
     }
-    const data = await readFile(join(this.options.filesRoot, file.storage_path));
-    if (data.byteLength > INLINE_BYTES_MAX) {
-      throw new MediaTooLargeError(file.name, data.byteLength);
-    }
+    const path = join(this.options.filesRoot, file.storage_path);
     const text =
-      kind === 'audio' ? await this.transcribe(file, data) : await this.describe(file, kind, data);
+      kind === 'audio' ? await this.transcribe(file, path) : await this.describe(file, kind, path);
     const note = noteOf(kind, text);
     await this.options.store.call('assistantChat', 'setTranscript', file.id, note);
     return note;
   }
 
-  private async transcribe(file: StoredAttachment, data: Buffer): Promise<string> {
+  private async transcribe(file: StoredAttachment, path: string): Promise<string> {
+    const data = await readFile(path);
+    if (data.byteLength > INLINE_BYTES_MAX) {
+      throw new MediaTooLargeError(file.name, data.byteLength);
+    }
     const model = transcribeModel();
     const answer = await this.options.transcriptionProvider.transcribe({
       model,
@@ -168,13 +169,13 @@ export class MediaNotes {
   private async describe(
     file: StoredAttachment,
     kind: Exclude<MediaKind, 'audio'>,
-    data: Buffer,
+    path: string,
   ): Promise<string> {
     const answer = await this.options.provider.describe({
       model: this.model,
       prompt: PROMPTS[kind],
       mime: file.mime,
-      data,
+      path,
     });
     await this.record(file, kind, answer);
     return answer.text;

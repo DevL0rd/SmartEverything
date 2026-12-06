@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import sharp from 'sharp';
-import { ffmpegPath, vaapiDevice } from '../../media/ffmpeg-path';
+import { runBackgroundFfmpeg } from '../../media/background-work';
+import { vaapiDevice } from '../../media/ffmpeg-path';
 import { DERIVED_LONG_EDGE } from '../../photos/pipeline/derived-paths';
 import { RGB_CHANNELS, type RgbImage } from './image';
-
-const run = promisify(execFile);
 
 export const SCENE_CHANGE_THRESHOLD = 0.3;
 
@@ -46,10 +43,9 @@ export async function sceneFrames(
 ): Promise<Buffer[]> {
   const directory = await mkdtemp(join(scratch, 'faces-frames-'));
   try {
-    await run(
-      ffmpegPath(),
-      [...sceneArguments(videoPath, join(directory, 'scene-%06d.jpg'), vaapiDevice())],
-      { signal },
+    await runBackgroundFfmpeg(
+      sceneArguments(videoPath, join(directory, 'scene-%06d.jpg'), vaapiDevice()),
+      signal,
     );
     const files = (await readdir(directory)).toSorted();
     return await Promise.all(files.map((file) => readFile(join(directory, file))));

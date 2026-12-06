@@ -6,6 +6,7 @@ import { migrate } from '../../src/store/migrate';
 import { MIGRATIONS } from '../../src/store/migrations';
 import { DriveBackupRepository } from '../../src/store/repositories/drive-backup';
 import {
+  crashLoopError,
   DriveMediaJobsRepository,
   type DriveMediaJobRequest,
 } from '../../src/store/repositories/drive-media-jobs';
@@ -308,11 +309,46 @@ describe('DriveMediaJobsRepository', () => {
     const jobs = new DriveMediaJobsRepository(context);
     const queued = jobs.enqueue(request(first()));
     jobs.claim(['preview'], 1);
-    expect(jobs.requeueRunning()).toBe(1);
-    expect(jobs.byId(queued.id).state).toBe('queued');
+    expect(jobs.recoverInterrupted(2)).toEqual({ requeued: 1, abandoned: [] });
+    expect(jobs.byId(queued.id)).toMatchObject({ state: 'queued', crashes: 1 });
     jobs.enqueue({ kind: 'preview', itemId: first(), rev: 2 });
     expect(jobs.removeOlderRevisions(first(), 2)).toBe(1);
     expect(jobs.forItem(first()).map((job) => job.rev)).toEqual([2]);
+  });
+
+  it('fails a job that a crash cut off on two attempts in a row, and only that job', () => {
+    const jobs = new DriveMediaJobsRepository(context);
+    const looping = jobs.enqueue(request(first()));
+    jobs.claim(['preview'], 1);
+    jobs.recoverInterrupted(2);
+    const fresh = jobs.enqueue(request(second()));
+    jobs.claim(['preview'], 2);
+
+    const recovered = jobs.recoverInterrupted(2);
+
+    expect(recovered.requeued).toBe(1);
+    expect(recovered.abandoned).toEqual([
+      expect.objectContaining({
+        id: looping.id,
+        state: 'failed',
+        crashes: 2,
+        attempts: 2,
+        error: crashLoopError(2),
+      }),
+    ]);
+    expect(jobs.byId(fresh.id)).toMatchObject({ state: 'queued', crashes: 1 });
+    expect(jobs.claim(['preview'], 2).map((job) => job.id)).toEqual([fresh.id]);
+    jobs.retry(looping.id);
+    expect(jobs.byId(looping.id)).toMatchObject({ state: 'queued', crashes: 0 });
+  });
+
+  it('hands a job stopped on purpose back to the queue without counting a crash', () => {
+    const jobs = new DriveMediaJobsRepository(context);
+    const queued = jobs.enqueue(request(first()));
+    jobs.claim(['preview'], 1);
+    jobs.release(queued.id);
+    expect(jobs.byId(queued.id)).toMatchObject({ state: 'queued', crashes: 0 });
+    expect(jobs.recoverInterrupted(1)).toEqual({ requeued: 0, abandoned: [] });
   });
 
   it('tallies unfinished jobs by kind and state', () => {

@@ -3,7 +3,12 @@ import { z } from 'zod';
 import type { PhotoBox } from '@smarteverything/domain';
 import { EncodedJson, type OpenRouterClient } from './client';
 import { openRouterError, OpenRouterError, readJson } from './errors';
-import { REQUEST_BYTES_MAX, requestTimeoutMs, shrinkMedia } from './media-shrink';
+import {
+  REQUEST_BYTES_MAX,
+  requestMedia,
+  requestTimeoutMs,
+  type RequestMedia,
+} from './media-shrink';
 import { PHOTOS_PROVIDER, photosUsageEntry, type PhotosMeter } from './photos-usage';
 import { OR_USAGE, type OrUsage } from './wire';
 
@@ -62,7 +67,7 @@ export interface VisionRequest {
   readonly itemId: string | null;
   readonly model: string;
   readonly mime: string;
-  readonly data: Buffer;
+  readonly path: string;
   readonly signal?: AbortSignal;
 }
 
@@ -182,10 +187,7 @@ function bodyShape(model: string, mime: string): Record<string, unknown> {
   };
 }
 
-export async function visionBody(
-  model: string,
-  media: { readonly mime: string; readonly data: Buffer },
-): Promise<EncodedJson> {
+export async function visionBody(model: string, media: RequestMedia): Promise<EncodedJson> {
   const pieces = JSON.stringify(bodyShape(model, media.mime)).split(MEDIA_MARK);
   const [before, after] = pieces;
   if (pieces.length !== 2 || before === undefined || after === undefined) {
@@ -218,12 +220,11 @@ export class OpenRouterVision {
     }
   }
 
-  private async media(request: VisionRequest): Promise<{ mime: string; data: Buffer }> {
-    if (request.data.byteLength <= this.requestBytesMax) return request;
-    const smaller = await shrinkMedia(this.tmp, request.data, request.mime, this.requestBytesMax);
-    if (smaller === undefined)
+  private async media(request: VisionRequest): Promise<RequestMedia> {
+    const media = await requestMedia(this.tmp, request, this.requestBytesMax, request.signal);
+    if (media === undefined)
       throw openRouterError('bad_request', 'photo media is too large to analyse in one request');
-    return smaller;
+    return media;
   }
 
   private async run(request: VisionRequest): Promise<VisionOutcome> {

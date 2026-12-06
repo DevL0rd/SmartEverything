@@ -14,6 +14,7 @@ import {
   writeDerived,
 } from '../../src/photos/pipeline/derived-paths';
 import {
+  CRASH_LOOP_ATTEMPTS,
   MediaJobRunner,
   type JobHandler,
   type PipelineProgress,
@@ -32,12 +33,13 @@ import { MIGRATIONS } from '../../src/store/migrations';
 import { DriveItemsRepository } from '../../src/store/repositories/drive-items';
 import { DriveMediaRepository } from '../../src/store/repositories/drive-media';
 import {
+  crashLoopError,
   DriveMediaJobsRepository,
   type DriveMediaJob,
 } from '../../src/store/repositories/drive-media-jobs';
 import { repositoryDerived, repositoryJobs } from './pipeline-stores';
 import { Sql } from '../../src/store/sql';
-import { testLogger } from '../support/logs';
+import { captureLogs, testLogger } from '../support/logs';
 import { insertDriveRow, insertInode } from './photo-rows';
 
 const NOW = '2026-11-07T00:00:00.000Z';
@@ -397,6 +399,58 @@ describe('job runner', () => {
     await runner.itemChanged(changed.id, changed.rev);
 
     expect(jobs.forItem(interrupted.item_id)).toEqual([]);
+  });
+
+  it('fails a job a crash cut off on every attempt instead of running it again, and says so loudly', async () => {
+    const logs = captureLogs();
+    const gate = gated('image');
+    const runner = runnerOf({ image: 1, video: 1, io: 1 });
+    runner.register('preview', gate.handler);
+    const looping = job('preview', 1);
+    for (let crash = 1; crash < CRASH_LOOP_ATTEMPTS; crash += 1) {
+      jobs.claim(['preview'], 1);
+      await repositoryJobs(jobs).recoverInterrupted(CRASH_LOOP_ATTEMPTS);
+    }
+    jobs.claim(['preview'], 1);
+    await runner.start();
+    await turn();
+
+    expect(gate.started).toEqual([]);
+    expect(jobs.byId(looping.id)).toMatchObject({
+      state: 'failed',
+      crashes: CRASH_LOOP_ATTEMPTS,
+      error: crashLoopError(CRASH_LOOP_ATTEMPTS),
+    });
+    expect(
+      logs.records
+        .filter((record) => record.event === 'photos.job_crash_loop')
+        .map((record) => [record.level, record.payload]),
+    ).toEqual([
+      ['error', expect.objectContaining({ jobId: looping.id, crashes: CRASH_LOOP_ATTEMPTS })],
+    ]);
+    await runner.idle();
+  });
+
+  it('hands a running job back to the queue when the Hub stops on purpose', async () => {
+    const runner = runnerOf({ image: 1, video: 1, io: 1 });
+    runner.register('preview', {
+      resource: 'image',
+      run: (_job, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(new Error('stopped'));
+          });
+        }),
+      fail: () => Promise.resolve(),
+    });
+    const stopped = job('preview', 1);
+    await runner.start();
+    await turn();
+    expect(jobs.byId(stopped.id).state).toBe('running');
+
+    await runner.stop();
+
+    expect(jobs.byId(stopped.id)).toMatchObject({ state: 'queued', crashes: 0, error: null });
   });
 
   it('rejects two handlers for one kind', () => {

@@ -8,7 +8,11 @@ import type { DriveMediaJobsRepository } from '../../src/store/repositories/driv
 
 export function repositoryJobs(jobs: DriveMediaJobsRepository): JobStore {
   return {
-    requeueRunning: () => Promise.resolve(jobs.requeueRunning()),
+    recoverInterrupted: (crashLoop) => Promise.resolve(jobs.recoverInterrupted(crashLoop)),
+    release: (id): Promise<void> => {
+      jobs.release(id);
+      return Promise.resolve();
+    },
     enqueue: (request) => Promise.resolve(jobs.enqueue(request)),
     claim: (claims) => Promise.resolve(claims.map((claim) => jobs.claim(claim.kinds, claim.count))),
     complete: (id): Promise<void> => {

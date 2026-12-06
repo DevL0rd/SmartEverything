@@ -4,6 +4,7 @@ import { DRIVE_PLACES_RTREE_MIGRATION } from './drive-places-rtree';
 import { STORE_HOT_PATH_COUNTERS_MIGRATION } from './store-hot-path-counters';
 import { DEVICE_PATH_INDEXES_MIGRATION } from './device-path-indexes';
 import { RUNTIME_LOGS_OUT_MIGRATION } from './runtime-logs-out';
+import { DRIVE_MEDIA_JOB_CRASHES_MIGRATION } from './drive-media-job-crashes';
 import { PHOTO_ZONELESS_TIMES_MIGRATION } from './photo-zoneless-times';
 import { PHOTO_DESCRIPTIONS_MIGRATION } from './photo-descriptions';
 import { PHOTO_TEXT_FROM_VISION_MIGRATION } from './photo-text-from-vision';
@@ -225,4 +226,5 @@ export const LATEST_MIGRATIONS: readonly Migration[] = [
   STORE_HOT_PATH_COUNTERS_MIGRATION,
   DEVICE_PATH_INDEXES_MIGRATION,
   RUNTIME_LOGS_OUT_MIGRATION,
+  DRIVE_MEDIA_JOB_CRASHES_MIGRATION,
 ];

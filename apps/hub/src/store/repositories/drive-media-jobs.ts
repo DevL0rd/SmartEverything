@@ -27,6 +27,7 @@ const STORED_JOB = z
     state: z.enum(DRIVE_MEDIA_JOB_STATES),
     visible: SQL_BOOLEAN,
     attempts: z.int().nonnegative(),
+    crashes: z.int().nonnegative(),
     progress: z.number().min(0).max(1).nullable(),
     error: z.string().min(1).nullable(),
     model_version: z.string().min(1).nullable(),
@@ -46,6 +47,15 @@ export interface DriveMediaJobRequest {
   readonly modelVersion?: string;
 }
 
+export interface InterruptedJobs {
+  readonly requeued: number;
+  readonly abandoned: readonly DriveMediaJob[];
+}
+
+export function crashLoopError(crashes: number): string {
+  return `The Hub stopped unexpectedly (crashed or was killed) while this job ran, on ${String(crashes)} attempts in a row, so it is not tried again by itself. Retry it once the cause is fixed.`;
+}
+
 export interface DriveMediaJobTally {
   readonly kind: DriveMediaJobKind;
   readonly state: DriveMediaJob['state'];
@@ -59,11 +69,13 @@ const TALLY = z.strictObject({
 });
 
 const COLUMNS =
-  'id, kind, item_id, rev, state, visible, attempts, progress, error, model_version, queued_at';
+  'id, kind, item_id, rev, state, visible, attempts, crashes, progress, error, model_version, queued_at';
 
 const SELECT = `select ${COLUMNS} from drive_media_jobs`;
 
 const CLAIMED = z.strictObject({ id: z.string().min(1) });
+
+const LOOPING = z.strictObject({ id: z.string().min(1), crashes: z.int().positive() });
 
 function queueHead(index: number): string {
   return `select * from (${SELECT} where state = 'queued' and kind = $kind${String(index)}
@@ -198,16 +210,37 @@ export class DriveMediaJobsRepository {
   retry(id: string): void {
     this.context.sql.run(
       'queue the failed media job again',
-      "update drive_media_jobs set state = 'queued', progress = null where id = $id and state = 'failed'",
+      "update drive_media_jobs set state = 'queued', progress = null, crashes = 0 where id = $id and state = 'failed'",
       { id },
     );
   }
 
-  requeueRunning(): number {
-    return this.context.sql.run(
-      'queue the interrupted media jobs again',
-      "update drive_media_jobs set state = 'queued', progress = null where state = 'running'",
+  release(id: string): void {
+    this.context.sql.run(
+      'hand the stopped media job back to the queue',
+      "update drive_media_jobs set state = 'queued', progress = null where id = $id and state = 'running'",
+      { id },
     );
+  }
+
+  recoverInterrupted(crashLoop: number): InterruptedJobs {
+    return this.context.write(() => {
+      this.context.sql.run(
+        'count the crash that cut off the running media jobs',
+        "update drive_media_jobs set crashes = crashes + 1 where state = 'running'",
+      );
+      const looping = this.context.sql.all(
+        LOOPING,
+        "select id, crashes from drive_media_jobs where state = 'running' and crashes >= $crashLoop",
+        { crashLoop },
+      );
+      this.abandon(looping);
+      const requeued = this.context.sql.run(
+        'queue the interrupted media jobs again',
+        "update drive_media_jobs set state = 'queued', progress = null where state = 'running'",
+      );
+      return { requeued, abandoned: looping.map(({ id }) => this.byId(id)) };
+    });
   }
 
   removeOlderRevisions(itemId: string, rev: number): number {
@@ -216,6 +249,15 @@ export class DriveMediaJobsRepository {
       'delete from drive_media_jobs where item_id = $itemId and rev < $rev',
       { itemId, rev },
     );
+  }
+
+  private abandon(looping: readonly { readonly id: string; readonly crashes: number }[]): void {
+    for (const { id, crashes } of looping)
+      this.context.sql.run(
+        'fail the media job that keeps crashing the Hub',
+        "update drive_media_jobs set state = 'failed', progress = null, error = $error where id = $id",
+        { id, error: crashLoopError(crashes) },
+      );
   }
 
   private forRevision(request: DriveMediaJobRequest): DriveMediaJob {
