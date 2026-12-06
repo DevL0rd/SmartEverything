@@ -37,6 +37,7 @@ import {
 import { ProvideUsageError, parseArguments } from '../provide-release.ts';
 import {
   missingRanges,
+  pinnedAfterRefusal,
   uploadRelease,
   type HubConnection,
   type Transport,
@@ -367,5 +368,42 @@ describe('upload', () => {
     ]);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.startsWith('4:')).toBe(true);
+  });
+
+  it('keeps the pinned connection for every request after a self-signed refusal', async () => {
+    const used: string[] = [];
+    const refusal = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('self-signed certificate'), {
+        code: 'DEPTH_ZERO_SELF_SIGNED_CERT',
+      }),
+    });
+    const plain: Transport = () => {
+      used.push('plain');
+      return Promise.reject(refusal);
+    };
+    const pinned: Transport = () => {
+      used.push('pinned');
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    };
+    const transport = pinnedAfterRefusal(plain, pinned);
+    const url = new URL('https://hub.example/api/releases/uploads');
+    for (let request = 0; request < 3; request += 1) await transport(url, { method: 'PUT' });
+    expect(used).toEqual(['plain', 'pinned', 'pinned', 'pinned']);
+  });
+
+  it('keeps the plain connection once the Hub answered it', async () => {
+    const used: string[] = [];
+    const plain: Transport = () => {
+      used.push('plain');
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    };
+    const pinned: Transport = () => {
+      used.push('pinned');
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    };
+    const transport = pinnedAfterRefusal(plain, pinned);
+    const url = new URL('https://hub.example/api/releases/uploads');
+    for (let request = 0; request < 2; request += 1) await transport(url, { method: 'GET' });
+    expect(used).toEqual(['plain', 'plain']);
   });
 });

@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { z } from 'zod';
+import pinFile from './build-host-pin.json' with { type: 'json' };
 
 const DOWNLOAD = z.strictObject({
   url: z.url().startsWith('https://'),
@@ -28,9 +27,7 @@ export type PinnedDownload = z.infer<typeof DOWNLOAD>;
 
 export type PinArch = 'x64' | 'arm64';
 
-const PIN: BuildHostPin = BUILD_HOST_PIN.parse(
-  JSON.parse(readFileSync(join(import.meta.dirname, 'build-host-pin.json'), 'utf8')),
-);
+const PIN: BuildHostPin = BUILD_HOST_PIN.parse(pinFile);
 
 export function readBuildHostPin(): BuildHostPin {
   return PIN;

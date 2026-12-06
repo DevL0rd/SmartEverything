@@ -74,21 +74,26 @@ function tlsRefusal(cause: unknown): boolean {
   return /CERT|SELF_SIGNED|UNABLE_TO_VERIFY/u.test(code);
 }
 
-export function hubTransport(connection: HubConnection): Transport {
-  const plain = hubFetch(undefined);
-  const pinned = hubFetch(connection.pin);
-  let useBoth = connection.pin !== undefined;
-  const transport: Transport = async (input, init) => {
-    if (!useBoth) return plain(input, init);
+export function pinnedAfterRefusal(plain: Transport, pinned: Transport): Transport {
+  let chosen: Transport | undefined;
+  return async (input, init) => {
+    if (chosen !== undefined) return chosen(input, init);
     try {
-      return await plain(input, init);
+      const response = await plain(input, init);
+      chosen = plain;
+      return response;
     } catch (cause) {
       if (!tlsRefusal(cause)) throw cause;
-      useBoth = false;
+      chosen = pinned;
       return pinned(input, init);
     }
   };
-  return transport;
+}
+
+export function hubTransport(connection: HubConnection): Transport {
+  const plain = hubFetch(undefined);
+  if (connection.pin === undefined) return plain;
+  return pinnedAfterRefusal(plain, hubFetch(connection.pin));
 }
 
 interface Call {

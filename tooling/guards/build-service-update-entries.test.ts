@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { Logger } from '@smarteverything/logging';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -74,6 +75,22 @@ describe('prebuilt update entries', () => {
   it('builds every entry into the update folder', () => {
     for (const file of Object.values(UPDATE_ENTRY_FILES))
       expect(existsSync(join(scratch, UPDATE_ENTRY_DIRECTORY, file))).toBe(true);
+  });
+
+  it('loads the hub command with no build-host files next to it', () => {
+    const entry = join(scratch, UPDATE_ENTRY_DIRECTORY, UPDATE_ENTRY_FILES.hubCommand);
+    expect(existsSync(join(scratch, UPDATE_ENTRY_DIRECTORY, 'build-host-pin.json'))).toBe(false);
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `await import(${JSON.stringify(pathToFileURL(entry).href)});`,
+      ],
+      { encoding: 'utf8', cwd: scratch },
+    );
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
   });
 
   it('keeps the watchdog free of the hub package', () => {
